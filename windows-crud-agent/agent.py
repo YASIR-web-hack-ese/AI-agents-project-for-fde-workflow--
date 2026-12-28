@@ -13,7 +13,7 @@ from typing import Any
 
 import httpx
 
-from tools import windows_crud
+from tools import web_tools, windows_crud
 
 APPROVAL_TTL_SECONDS = 300
 MAX_AUDIT_LOGS = 200
@@ -26,6 +26,8 @@ Available tools:
 - list_dir: {"path": "."} (READ, auto-run)
 - read_file: {"path": "notes.txt"} (READ, auto-run)
 - get_system_info: {} (READ, auto-run)
+- web_search: {"query": "...", "max_results": 5} (READ, auto-run)
+- fetch_url: {"url": "https://example.com"} (READ, auto-run)
 - create_file: {"path": "notes.txt", "content": "..."} (WRITE, requires approval)
 - update_file: {"path": "notes.txt", "content": "..."} (WRITE, requires approval)
 - delete_file: {"path": "notes.txt"} (WRITE, requires approval)
@@ -40,7 +42,7 @@ WRITE_TOOL_OPERATION: dict[str, str] = {
     "run_write_powershell": "SHELL_WRITE",
 }
 
-READ_TOOLS = {"list_dir", "read_file", "get_system_info"}
+READ_TOOLS = {"list_dir", "read_file", "get_system_info", "web_search", "fetch_url"}
 
 _PENDING_ACTIONS: dict[str, dict[str, Any]] = {}
 _AUDIT_LOGS: deque[dict[str, Any]] = deque(maxlen=MAX_AUDIT_LOGS)
@@ -140,6 +142,32 @@ def _call_openrouter(message: str, api_key: str) -> dict[str, Any]:
 def _fallback_route(message: str) -> dict[str, Any]:
     msg = message.strip()
     lower = msg.lower()
+
+    # Fetch URL via Jina Reader
+    fetch_match = re.search(
+        r"^(?:fetch|read\s+url|open\s+url|scrape)\s+(https?://\S+)",
+        msg,
+        flags=re.I,
+    )
+    if fetch_match:
+        return {
+            "tool": "fetch_url",
+            "args": {"url": fetch_match.group(1).strip()},
+            "reason": f"Fetch clean Markdown from '{fetch_match.group(1).strip()}'.",
+        }
+
+    # Web search
+    search_match = re.search(
+        r"^(?:web\s+search|search(?:\s+the\s+web)?(?:\s+for)?)\s*:?\s+(.+)$",
+        msg,
+        flags=re.I | re.S,
+    )
+    if search_match:
+        return {
+            "tool": "web_search",
+            "args": {"query": search_match.group(1).strip(), "max_results": 5},
+            "reason": f"Search the web for '{search_match.group(1).strip()}'.",
+        }
 
     # PowerShell command requests
     ps_match = re.search(
@@ -309,6 +337,13 @@ def handle_chat(message: str) -> dict[str, Any]:
                 res = windows_crud.list_dir(str(args.get("path", ".")))
             elif tool == "read_file":
                 res = windows_crud.read_file(str(args.get("path", "")))
+            elif tool == "web_search":
+                res = web_tools.web_search(
+                    str(args.get("query", "")),
+                    int(args.get("max_results", 5) or 5),
+                )
+            elif tool == "fetch_url":
+                res = web_tools.fetch_url(str(args.get("url", "")))
             else:
                 res = windows_crud.get_system_info()
             status_label = "executed" if res.get("ok") else "error"

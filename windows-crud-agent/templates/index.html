@@ -159,6 +159,8 @@
         <div class="chips" aria-label="Quick prompts">
           <button class="chip" type="button" data-prompt="list files">list files</button>
           <button class="chip" type="button" data-prompt="system info">system info</button>
+          <button class="chip" type="button" data-prompt="web search FastAPI docs">web search</button>
+          <button class="chip" type="button" data-prompt="fetch https://example.com">fetch URL</button>
           <button class="chip" type="button" data-prompt="create demo.txt with Hello from Windows CRUD Agent">create demo.txt</button>
           <button class="chip" type="button" data-prompt="read demo.txt">read demo.txt</button>
           <button class="chip" type="button" data-prompt="delete demo.txt">delete demo.txt</button>
@@ -167,7 +169,7 @@
         <div class="messages" id="messages">
           <div class="msg agent">
             <div class="msg-meta">SYSTEM</div>
-            Ready. <strong>READ</strong> actions run automatically inside the sandbox. <strong>WRITE / UPDATE / DELETE / SHELL</strong> actions pause for your approval.
+            Ready. <strong>READ</strong> actions (files, system info, web search, URL fetch) run automatically. <strong>WRITE / UPDATE / DELETE / SHELL</strong> actions pause for your approval.
           </div>
         </div>
 

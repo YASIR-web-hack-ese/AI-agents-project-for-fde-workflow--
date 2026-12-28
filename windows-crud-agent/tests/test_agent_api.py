@@ -138,3 +138,119 @@ def test_bearer_auth_token_enforcement(
         headers={"Authorization": "Bearer secret-token"},
     )
     assert ok.status_code == 200
+
+
+def test_web_search_fallback_and_providers(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import httpx
+
+    from tools import web_tools
+
+    # Clear all search keys first
+    for var in ("TAVILY_API_KEY", "EXA_API_KEY", "SERPER_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    missing = web_tools.web_search("FastAPI")
+    assert missing["ok"] is False
+    assert missing["provider"] == "none"
+
+    class _FakeResp:
+        def __init__(self, payload: dict, text: str = "") -> None:
+            self._payload = payload
+            self.text = text
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return self._payload
+
+    class _FakeClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args) -> None:
+            return None
+
+        def post(self, url: str, **kwargs):
+            if "tavily.com" in url:
+                return _FakeResp(
+                    {"results": [{"title": "Tavily Hit", "url": "https://t.example", "content": "T snippet"}]}
+                )
+            if "exa.ai" in url:
+                return _FakeResp(
+                    {"results": [{"title": "Exa Hit", "url": "https://e.example", "text": "E snippet"}]}
+                )
+            return _FakeResp(
+                {"organic": [{"title": "Serper Hit", "link": "https://s.example", "snippet": "S snippet"}]}
+            )
+
+    monkeypatch.setattr(httpx, "Client", _FakeClient)
+
+    monkeypatch.setenv("TAVILY_API_KEY", "fake-t")
+    res_t = client.post("/chat", json={"message": "web search FastAPI docs"}).json()
+    assert res_t["status"] == "completed"
+    assert res_t["tool"] == "web_search"
+    assert "Tavily Hit" in res_t["reply"]
+
+    monkeypatch.delenv("TAVILY_API_KEY")
+    monkeypatch.setenv("EXA_API_KEY", "fake-e")
+    assert web_tools.web_search("FastAPI")["results"] == [
+        {"title": "Exa Hit", "url": "https://e.example", "snippet": "E snippet"}
+    ]
+
+    monkeypatch.delenv("EXA_API_KEY")
+    monkeypatch.setenv("SERPER_API_KEY", "fake-s")
+    assert web_tools.web_search("FastAPI")["results"] == [
+        {"title": "Serper Hit", "url": "https://s.example", "snippet": "S snippet"}
+    ]
+
+    logs = client.get("/logs").json()["logs"]
+    assert any(entry["operation"] == "WEB_SEARCH" for entry in logs)
+
+
+def test_fetch_url_jina_truncation_and_validation(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import httpx
+
+    from tools import web_tools
+
+    bad = web_tools.fetch_url("file:///C:/Windows/win.ini")
+    assert bad["ok"] is False
+
+    seen_urls: list[str] = []
+
+    class _FakeResp:
+        text = "M" * 5000
+
+        def raise_for_status(self) -> None:
+            return None
+
+    class _FakeClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args) -> None:
+            return None
+
+        def get(self, url: str, **kwargs):
+            seen_urls.append(url)
+            return _FakeResp()
+
+    monkeypatch.setattr(httpx, "Client", _FakeClient)
+
+    res = client.post("/chat", json={"message": "fetch https://example.com"}).json()
+    assert res["status"] == "completed"
+    assert res["tool"] == "fetch_url"
+    assert seen_urls == ["https://r.jina.ai/https://example.com"]
+    assert len(res["reply"]) == 4000
+
+    logs = client.get("/logs").json()["logs"]
+    assert any(entry["operation"] == "FETCH_URL" for entry in logs)
